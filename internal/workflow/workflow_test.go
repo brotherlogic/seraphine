@@ -113,3 +113,36 @@ func TestWorkflowsRemoveLabelLast(t *testing.T) {
 	}
 }
 
+func TestSeraphineSolveWorkflow(t *testing.T) {
+	workflowPath := filepath.Join("..", "..", ".agent", "workflows", "seraphine-solve.md")
+	data, err := os.ReadFile(workflowPath)
+	if err != nil {
+		t.Fatalf("failed to read %s: %v", workflowPath, err)
+	}
+	if !strings.Contains(string(data), "/solve") {
+		t.Errorf("%s does not contain expected prompt /solve", workflowPath)
+	}
+
+	symlinkPath := filepath.Join("..", "..", ".agent", "workflows", "seraphine-solve")
+	target, err := os.Readlink(symlinkPath)
+	if err != nil {
+		t.Fatalf("failed to read symlink %s: %v", symlinkPath, err)
+	}
+	if target != "seraphine-solve.md" {
+		t.Errorf("symlink %s target = %q; want %q", symlinkPath, target, "seraphine-solve.md")
+	}
+
+	issuesPath := filepath.Join("..", "..", "ISSUES.md")
+	issuesData, err := os.ReadFile(issuesPath)
+	if err != nil {
+		t.Fatalf("failed to read %s: %v", issuesPath, err)
+	}
+	issuesContent := string(issuesData)
+	if !strings.Contains(issuesContent, "`seraphine-solve`") {
+		t.Errorf("%s does not register `seraphine-solve`", issuesPath)
+	}
+	if !strings.Contains(issuesContent, "seraphine-solve.md") {
+		t.Errorf("%s does not reference seraphine-solve.md", issuesPath)
+	}
+}
+
