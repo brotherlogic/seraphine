@@ -54,6 +54,10 @@ When an issue is labeled, refer to the corresponding workflow document under `.a
    - **Label**: `seraphine-solve`
    - **Workflow Guideline**: [seraphine-solve.md](file:///workspaces/seraphine/.agent/workflows/seraphine-solve.md)
 
+10. **Advent of Code Agentic Solve**
+    - **Label**: `seraphine-adventofcode-agentic-solve`
+    - **Workflow Guideline**: [seraphine-adventofcode-agentic-solve.md](file:///workspaces/seraphine/.agent/workflows/seraphine-adventofcode-agentic-solve.md)
+
 ---
 
 ## 🛠️ Summary of Expected Label State Transitions
@@ -73,3 +77,4 @@ When an issue is labeled, refer to the corresponding workflow document under `.a
 | **Bug Triage (Complex/Failed)** | `seraphine-bug` (Removed last) | Sub-issue created and labeled with `seraphine-needs-requirements` to initiate requirements gathering, then `seraphine-bug` removed as the final step. |
 | **Bug Analysis** | `seraphine-bug-analysis` | *None (Analysis posted to issue; label retained for follow-up conversation)* |
 | **Solve** | `seraphine-solve` | *None (Invokes `/solve`; the target repository's skill handles the rest)* |
+| **Advent of Code Agentic Solve** | `seraphine-adventofcode-agentic-solve` (Removed last) | *None (Dedicated hands-free solver for `brotherlogic/adventofcode-agentic`; opens `solver/*` PR with `Refs #<ISSUE_NUMBER>`, monitors CI/automerge, and removes label strictly as the final step)* |
