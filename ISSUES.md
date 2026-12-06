@@ -50,6 +50,10 @@ When an issue is labeled, refer to the corresponding workflow document under `.a
    - **Label**: `seraphine-bug-analysis`
    - **Workflow Guideline**: [seraphine-bug-analysis.md](file:///workspaces/seraphine/.agent/workflows/seraphine-bug-analysis.md)
 
+9. **Solve**
+   - **Label**: `seraphine-solve`
+   - **Workflow Guideline**: [seraphine-solve.md](file:///workspaces/seraphine/.agent/workflows/seraphine-solve.md)
+
 ---
 
 ## 🛠️ Summary of Expected Label State Transitions
@@ -68,3 +72,4 @@ When an issue is labeled, refer to the corresponding workflow document under `.a
 | **Bug Triage (Simple)** | `seraphine-bug` | *None (Direct fix implemented and PR submitted)* |
 | **Bug Triage (Complex/Failed)** | `seraphine-bug` (Removed last) | Sub-issue created and labeled with `seraphine-needs-requirements` to initiate requirements gathering, then `seraphine-bug` removed as the final step. |
 | **Bug Analysis** | `seraphine-bug-analysis` | *None (Analysis posted to issue; label retained for follow-up conversation)* |
+| **Solve** | `seraphine-solve` | *None (Invokes `/solve`; the target repository's skill handles the rest)* |
