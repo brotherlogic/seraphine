@@ -146,3 +146,84 @@ func TestSeraphineSolveWorkflow(t *testing.T) {
 	}
 }
 
+func TestSeraphineAdventOfCodeAgenticSolveWorkflow(t *testing.T) {
+	workflowPath := filepath.Join("..", "..", ".agent", "workflows", "seraphine-adventofcode-agentic-solve.md")
+	data, err := os.ReadFile(workflowPath)
+	if err != nil {
+		t.Fatalf("failed to read %s: %v", workflowPath, err)
+	}
+	content := string(data)
+
+	requiredMarkers := []string{
+		"brotherlogic/adventofcode-agentic",
+		"brotherlogic-automation",
+		"stuck",
+		`^Solve (\d{4}) Day (\d{1,2}) Part ([12])$`,
+		"wrong_answer",
+		"duplicate_answer",
+		"runtime_error",
+		"timeout",
+		"TOO_HIGH",
+		"TOO_LOW",
+		"aocctl spec",
+		"go run ./cmd/aocctl spec",
+		"AUTH_EXPIRED",
+		"Refs #<ISSUE_NUMBER>",
+		"solver/y<YYYY>-d<DD>-p<P>",
+		`^solver/puzzles/.+\.go$`,
+		"testdata/",
+		"go vet ./...",
+		"go test -race ./...",
+		"--- Day",
+		"--- Part Two ---",
+		"Your puzzle answer was",
+		"To play, please identify yourself",
+		"validate-pr",
+		"test",
+		"automerge",
+		"Closes #<ISSUE_NUMBER>",
+		"Resolves #<ISSUE_NUMBER>",
+		"15 minutes",
+	}
+	for _, marker := range requiredMarkers {
+		if !strings.Contains(content, marker) {
+			t.Errorf("%s does not contain required marker %q", workflowPath, marker)
+		}
+	}
+
+	removeMarker := "Remove the `seraphine-adventofcode-agentic-solve`"
+	removeIdx := strings.LastIndex(content, removeMarker)
+	if removeIdx == -1 {
+		t.Fatalf("%s does not contain label removal instruction %q", workflowPath, removeMarker)
+	}
+	diagnosticMarker := "diagnostic comment"
+	diagIdx := strings.Index(content, diagnosticMarker)
+	if diagIdx == -1 {
+		t.Fatalf("%s does not contain blocker diagnostic instruction %q", workflowPath, diagnosticMarker)
+	}
+	if removeIdx < diagIdx {
+		t.Errorf("%s places label removal (at %d) before blocker diagnostic instruction (at %d)", workflowPath, removeIdx, diagIdx)
+	}
+
+	symlinkPath := filepath.Join("..", "..", ".agent", "workflows", "seraphine-adventofcode-agentic-solve")
+	target, err := os.Readlink(symlinkPath)
+	if err != nil {
+		t.Fatalf("failed to read symlink %s: %v", symlinkPath, err)
+	}
+	if target != "seraphine-adventofcode-agentic-solve.md" {
+		t.Errorf("symlink %s target = %q; want %q", symlinkPath, target, "seraphine-adventofcode-agentic-solve.md")
+	}
+
+	issuesPath := filepath.Join("..", "..", "ISSUES.md")
+	issuesData, err := os.ReadFile(issuesPath)
+	if err != nil {
+		t.Fatalf("failed to read %s: %v", issuesPath, err)
+	}
+	issuesContent := string(issuesData)
+	if !strings.Contains(issuesContent, "`seraphine-adventofcode-agentic-solve`") {
+		t.Errorf("%s does not register `seraphine-adventofcode-agentic-solve`", issuesPath)
+	}
+	if !strings.Contains(issuesContent, "seraphine-adventofcode-agentic-solve.md") {
+		t.Errorf("%s does not reference seraphine-adventofcode-agentic-solve.md", issuesPath)
+	}
+}
