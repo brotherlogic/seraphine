@@ -5,8 +5,11 @@ import (
 	"testing"
 
 	pstore_client "github.com/brotherlogic/pstore/client"
+	pstore_pb "github.com/brotherlogic/pstore/proto"
 	pb "github.com/brotherlogic/seraphine/proto"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
 )
 
 func TestServerStateCompileAndSerialization(t *testing.T) {
@@ -135,6 +138,114 @@ func TestPRContainerHelpers(t *testing.T) {
 	RemovePRContainer(state, "owner/repo", 10)
 	if len(state.GetPrContainers()) != 0 {
 		t.Errorf("Expected 0 PR containers after removing non-existent record, got %d", len(state.GetPrContainers()))
+	}
+}
+
+func TestServerStateAlertedInvitationIdsPersistence(t *testing.T) {
+	// proto.Marshal / proto.Unmarshal round-trip
+	original := &pb.ServerState{
+		EnrolledRepositories: []string{"brotherlogic/seraphine"},
+		AlertedInvitationIds: []int64{1001, 2002},
+	}
+	data, err := proto.Marshal(original)
+	if err != nil {
+		t.Fatalf("proto.Marshal failed: %v", err)
+	}
+	unmarshaled := &pb.ServerState{}
+	if err := proto.Unmarshal(data, unmarshaled); err != nil {
+		t.Fatalf("proto.Unmarshal failed: %v", err)
+	}
+	gotIDs := unmarshaled.GetAlertedInvitationIds()
+	if len(gotIDs) != 2 || gotIDs[0] != 1001 || gotIDs[1] != 2002 {
+		t.Fatalf("expected unmarshaled alerted_invitation_ids [1001 2002], got %v", gotIDs)
+	}
+
+	// WriteServerState / ReadServerState round-trip
+	ctx := context.Background()
+	client := pstore_client.GetTestClient()
+
+	if err := WriteServerState(ctx, client, original); err != nil {
+		t.Fatalf("WriteServerState failed: %v", err)
+	}
+	readBack, err := ReadServerState(ctx, client)
+	if err != nil {
+		t.Fatalf("ReadServerState failed: %v", err)
+	}
+	if len(readBack.GetEnrolledRepositories()) != 1 || readBack.GetEnrolledRepositories()[0] != "brotherlogic/seraphine" {
+		t.Errorf("expected enrolled_repositories [brotherlogic/seraphine], got %v", readBack.GetEnrolledRepositories())
+	}
+	gotIDs = readBack.GetAlertedInvitationIds()
+	if len(gotIDs) != 2 || gotIDs[0] != 1001 || gotIDs[1] != 2002 {
+		t.Errorf("expected read-back alerted_invitation_ids [1001 2002], got %v", gotIDs)
+	}
+
+	// Backward compatibility: legacy wire bytes with only field 1 (no field 3)
+	var legacyBytes []byte
+	legacyBytes = protowire.AppendTag(legacyBytes, 1, protowire.BytesType)
+	legacyBytes = protowire.AppendString(legacyBytes, "brotherlogic/legacy-repo")
+
+	_, err = client.Write(ctx, &pstore_pb.WriteRequest{
+		Key: ServerStateKey,
+		Value: &anypb.Any{
+			TypeUrl: "type.googleapis.com/seraphine.ServerState",
+			Value:   legacyBytes,
+		},
+	})
+	if err != nil {
+		t.Fatalf("writing legacy state failed: %v", err)
+	}
+	legacyRead, err := ReadServerState(ctx, client)
+	if err != nil {
+		t.Fatalf("ReadServerState on legacy payload failed: %v", err)
+	}
+	if len(legacyRead.GetEnrolledRepositories()) != 1 || legacyRead.GetEnrolledRepositories()[0] != "brotherlogic/legacy-repo" {
+		t.Errorf("expected legacy enrolled_repositories [brotherlogic/legacy-repo], got %v", legacyRead.GetEnrolledRepositories())
+	}
+	if len(legacyRead.GetAlertedInvitationIds()) != 0 {
+		t.Errorf("expected empty alerted_invitation_ids for legacy payload, got %v", legacyRead.GetAlertedInvitationIds())
+	}
+}
+
+func TestAlertedInvitationHelpers(t *testing.T) {
+	// Nil safety
+	if HasAlertedInvitation(nil, 42) {
+		t.Errorf("expected HasAlertedInvitation(nil, 42) to return false")
+	}
+	AddAlertedInvitation(nil, 42) // must not panic
+
+	state := &pb.ServerState{}
+
+	// Empty state lookup
+	if HasAlertedInvitation(state, 42) {
+		t.Errorf("expected HasAlertedInvitation on empty state to return false")
+	}
+
+	// Add first ID
+	AddAlertedInvitation(state, 42)
+	if !HasAlertedInvitation(state, 42) {
+		t.Errorf("expected HasAlertedInvitation(state, 42) to return true")
+	}
+	if HasAlertedInvitation(state, 99) {
+		t.Errorf("expected HasAlertedInvitation(state, 99) to return false")
+	}
+	if len(state.GetAlertedInvitationIds()) != 1 {
+		t.Fatalf("expected 1 alerted invitation ID, got %d", len(state.GetAlertedInvitationIds()))
+	}
+
+	// Idempotency / duplicate prevention
+	AddAlertedInvitation(state, 42)
+	if len(state.GetAlertedInvitationIds()) != 1 {
+		t.Fatalf("expected 1 alerted invitation ID after duplicate add, got %d", len(state.GetAlertedInvitationIds()))
+	}
+
+	// Multiple distinct IDs
+	AddAlertedInvitation(state, 99)
+	got := state.GetAlertedInvitationIds()
+	if len(got) != 2 || got[0] != 42 || got[1] != 99 {
+		t.Fatalf("expected alerted invitation IDs [42 99], got %v", got)
+	}
+	if !HasAlertedInvitation(state, 42) || !HasAlertedInvitation(state, 99) {
+		t.Errorf("expected both 42 and 99 to be found by HasAlertedInvitation")
 	}
 }
 
