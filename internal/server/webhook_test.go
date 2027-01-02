@@ -30,7 +30,7 @@ func (m *mockGHClient) CreateRuleset(ctx context.Context, owner, repo string, ru
 	return nil
 }
 
-func (m *mockGHClient) CreateIssue(ctx context.Context, owner, repo string, title, body string, labels []string) (*github.IssueResponse, error) {
+func (m *mockGHClient) CreateIssue(ctx context.Context, owner, repo string, title, body string, labels []string, assignees []string) (*github.IssueResponse, error) {
 	return nil, nil
 }
 
