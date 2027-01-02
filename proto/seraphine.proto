@@ -54,5 +54,6 @@ message PRContainer {
 message ServerState {
   repeated string enrolled_repositories = 1;
   repeated PRContainer pr_containers = 2;
+  repeated int64 alerted_invitation_ids = 3;
 }
 

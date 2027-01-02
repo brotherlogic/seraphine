@@ -91,3 +91,26 @@ func RemovePRContainer(state *pb.ServerState, repo string, prNumber int32) {
 	state.PrContainers = state.PrContainers[:n]
 }
 
+// HasAlertedInvitation returns true if invitationID exists in state.GetAlertedInvitationIds().
+// Returns false if state is nil.
+func HasAlertedInvitation(state *pb.ServerState, invitationID int64) bool {
+	if state == nil {
+		return false
+	}
+	for _, id := range state.GetAlertedInvitationIds() {
+		if id == invitationID {
+			return true
+		}
+	}
+	return false
+}
+
+// AddAlertedInvitation appends invitationID to state.AlertedInvitationIds if not already present.
+// It is a no-op if state is nil or invitationID is already present.
+func AddAlertedInvitation(state *pb.ServerState, invitationID int64) {
+	if state == nil || HasAlertedInvitation(state, invitationID) {
+		return
+	}
+	state.AlertedInvitationIds = append(state.AlertedInvitationIds, invitationID)
+}
+
