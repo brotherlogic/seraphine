@@ -91,7 +91,7 @@ func runSync(ctx context.Context, pClient pstore_client.PStoreClient, ghClient g
 			stateModified = true
 
 			// Create issue in brotherlogic/devcontainer-manager
-			_, err := ghClient.CreateIssue(ctx, "brotherlogic", "devcontainer-manager", fmt.Sprintf("Add %s to devcontainer manager", repoFullName), fmt.Sprintf("Automatically enrolled repository %s", repoFullName), []string{"seraphine-auto"})
+			_, err := ghClient.CreateIssue(ctx, "brotherlogic", "devcontainer-manager", fmt.Sprintf("Add %s to devcontainer manager", repoFullName), fmt.Sprintf("Automatically enrolled repository %s", repoFullName), []string{"seraphine-auto"}, nil)
 			if err != nil {
 				log.Printf("failed to create issue for %s: %v", repoFullName, err)
 			}

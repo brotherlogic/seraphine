@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 type RepositoryInvitation struct {
 	ID         int64      `json:"id"`
 	Repository Repository `json:"repository"`
+	Inviter    *User      `json:"inviter,omitempty"`
+	CreatedAt  string     `json:"created_at,omitempty"`
 }
 
 type Repository struct {
@@ -106,20 +109,73 @@ type RuleParameters struct {
 }
 
 type IssueRequest struct {
-	Title  string   `json:"title"`
-	Body   string   `json:"body"`
-	Labels []string `json:"labels,omitempty"`
+	Title     string   `json:"title"`
+	Body      string   `json:"body"`
+	Labels    []string `json:"labels,omitempty"`
+	Assignees []string `json:"assignees,omitempty"`
 }
 
 type IssueResponse struct {
 	Number int `json:"number"`
 }
 
+type APIError struct {
+	Operation  string
+	StatusCode int
+	Body       string
+	RateLimit  bool
+}
+
+func (e *APIError) Error() string {
+	if e == nil {
+		return "<nil>"
+	}
+	if e.Operation != "" {
+		return fmt.Sprintf("failed to %s, status: %d, body: %s", e.Operation, e.StatusCode, e.Body)
+	}
+	return fmt.Sprintf("github API error, status: %d, body: %s", e.StatusCode, e.Body)
+}
+
+func newAPIError(operation string, resp *http.Response, bodyBytes []byte) *APIError {
+	body := string(bodyBytes)
+	isRateLimit := resp.StatusCode == http.StatusTooManyRequests ||
+		(resp.StatusCode == http.StatusForbidden &&
+			(strings.TrimSpace(resp.Header.Get("X-RateLimit-Remaining")) == "0" ||
+				strings.Contains(strings.ToLower(body), "rate limit")))
+	return &APIError{
+		Operation:  operation,
+		StatusCode: resp.StatusCode,
+		Body:       body,
+		RateLimit:  isRateLimit,
+	}
+}
+
+func IsStatusCode(err error, codes ...int) bool {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr == nil {
+		return false
+	}
+	for _, code := range codes {
+		if apiErr.StatusCode == code {
+			return true
+		}
+	}
+	return false
+}
+
+func IsRateLimitError(err error) bool {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr == nil {
+		return false
+	}
+	return apiErr.RateLimit
+}
+
 type Client interface {
 	ListRepositoryInvitations(ctx context.Context) ([]*RepositoryInvitation, error)
 	AcceptRepositoryInvitation(ctx context.Context, invitationID int64) error
 	CreateRuleset(ctx context.Context, owner, repo string, ruleset *RulesetRequest) error
-	CreateIssue(ctx context.Context, owner, repo string, title, body string, labels []string) (*IssueResponse, error)
+	CreateIssue(ctx context.Context, owner, repo string, title, body string, labels []string, assignees []string) (*IssueResponse, error)
 	IsCollaborator(ctx context.Context, owner, repo, user string) (bool, error)
 	ListOpenPullRequests(ctx context.Context, owner, repo string) ([]*PullRequest, error)
 	GetPullRequestDetails(ctx context.Context, owner, repo string, number int) (*PullRequestDetail, error)
@@ -187,7 +243,7 @@ func (c *githubClient) ListRepositoryInvitations(ctx context.Context) ([]*Reposi
 
 	if resp.StatusCode != http.StatusOK {
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("failed to list invitations, status: %d, body: %s", resp.StatusCode, string(bodyBytes))
+		return nil, newAPIError("list invitations", resp, bodyBytes)
 	}
 
 	var invitations []*RepositoryInvitation
@@ -208,7 +264,7 @@ func (c *githubClient) AcceptRepositoryInvitation(ctx context.Context, invitatio
 
 	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("failed to accept invitation %d, status: %d, body: %s", invitationID, resp.StatusCode, string(bodyBytes))
+		return newAPIError(fmt.Sprintf("accept invitation %d", invitationID), resp, bodyBytes)
 	}
 
 	return nil
@@ -230,12 +286,13 @@ func (c *githubClient) CreateRuleset(ctx context.Context, owner, repo string, ru
 	return nil
 }
 
-func (c *githubClient) CreateIssue(ctx context.Context, owner, repo string, title, body string, labels []string) (*IssueResponse, error) {
+func (c *githubClient) CreateIssue(ctx context.Context, owner, repo string, title, body string, labels []string, assignees []string) (*IssueResponse, error) {
 	path := fmt.Sprintf("/repos/%s/%s/issues", owner, repo)
 	reqBody := &IssueRequest{
-		Title:  title,
-		Body:   body,
-		Labels: labels,
+		Title:     title,
+		Body:      body,
+		Labels:    labels,
+		Assignees: assignees,
 	}
 
 	resp, err := c.doRequest(ctx, http.MethodPost, path, reqBody)
@@ -246,7 +303,7 @@ func (c *githubClient) CreateIssue(ctx context.Context, owner, repo string, titl
 
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("failed to create issue, status: %d, body: %s", resp.StatusCode, string(bodyBytes))
+		return nil, newAPIError("create issue", resp, bodyBytes)
 	}
 
 	var issueResp IssueResponse

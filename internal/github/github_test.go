@@ -3,8 +3,12 @@ package github
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -151,13 +155,390 @@ func TestCreateIssue_Success(t *testing.T) {
 	}
 
 	client := NewClient("test-token", mockClient)
-	resp, err := client.CreateIssue(context.Background(), "brotherlogic", "devcontainer-manager", "Build out an API", "Add a grpc api", []string{"seraphine-needs-requirements"})
+	resp, err := client.CreateIssue(context.Background(), "brotherlogic", "devcontainer-manager", "Build out an API", "Add a grpc api", []string{"seraphine-needs-requirements"}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if resp.Number != 42 {
 		t.Errorf("expected issue number 42, got %d", resp.Number)
 	}
+}
+
+func TestListRepositoryInvitations_MetadataAndOmittedFields(t *testing.T) {
+	mockJSON := `[
+		{
+			"id": 1001,
+			"repository": {
+				"id": 2001,
+				"name": "repo-with-meta",
+				"full_name": "otherorg/repo-with-meta",
+				"owner": {
+					"login": "otherorg"
+				}
+			},
+			"inviter": {
+				"login": "octocat"
+			},
+			"created_at": "2026-10-08T13:23:46Z"
+		},
+		{
+			"id": 1002,
+			"repository": {
+				"id": 2002,
+				"name": "repo-omitted-meta",
+				"full_name": "otherorg/repo-omitted-meta",
+				"owner": {
+					"login": "otherorg"
+				}
+			}
+		},
+		{
+			"id": 1003,
+			"repository": {
+				"id": 2003,
+				"name": "repo-null-inviter",
+				"full_name": "otherorg/repo-null-inviter",
+				"owner": {
+					"login": "otherorg"
+				}
+			},
+			"inviter": null
+		}
+	]`
+
+	mockClient := &mockHTTPClient{
+		doFunc: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(bytes.NewBufferString(mockJSON)),
+			}, nil
+		},
+	}
+
+	client := NewClient("test-token", mockClient)
+	invitations, err := client.ListRepositoryInvitations(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(invitations) != 3 {
+		t.Fatalf("expected 3 invitations, got %d", len(invitations))
+	}
+
+	if invitations[0].Inviter == nil || invitations[0].Inviter.Login != "octocat" {
+		t.Errorf("expected inviter login octocat, got %+v", invitations[0].Inviter)
+	}
+	if invitations[0].CreatedAt != "2026-10-08T13:23:46Z" {
+		t.Errorf("expected created_at 2026-10-08T13:23:46Z, got %q", invitations[0].CreatedAt)
+	}
+
+	if invitations[1].Inviter != nil {
+		t.Errorf("expected nil inviter when omitted, got %+v", invitations[1].Inviter)
+	}
+	if invitations[1].CreatedAt != "" {
+		t.Errorf("expected empty created_at when omitted, got %q", invitations[1].CreatedAt)
+	}
+
+	if invitations[2].Inviter != nil {
+		t.Errorf("expected nil inviter when null, got %+v", invitations[2].Inviter)
+	}
+	if invitations[2].CreatedAt != "" {
+		t.Errorf("expected empty created_at when omitted, got %q", invitations[2].CreatedAt)
+	}
+}
+
+func TestCreateIssue_AssigneesAndOmitEmpty(t *testing.T) {
+	tests := []struct {
+		name           string
+		labels         []string
+		assignees      []string
+		wantLabels     []string
+		wantAssignees  []string
+		expectLabels   bool
+		expectAssignee bool
+	}{
+		{
+			name:           "with assignees and nil labels",
+			labels:         nil,
+			assignees:      []string{"brotherlogic-automation"},
+			wantAssignees:  []string{"brotherlogic-automation"},
+			expectLabels:   false,
+			expectAssignee: true,
+		},
+		{
+			name:           "nil labels and nil assignees",
+			labels:         nil,
+			assignees:      nil,
+			expectLabels:   false,
+			expectAssignee: false,
+		},
+		{
+			name:           "with labels and nil assignees",
+			labels:         []string{"seraphine-auto"},
+			assignees:      nil,
+			wantLabels:     []string{"seraphine-auto"},
+			expectLabels:   true,
+			expectAssignee: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var captured map[string]any
+			mockClient := &mockHTTPClient{
+				doFunc: func(req *http.Request) (*http.Response, error) {
+					bodyBytes, err := io.ReadAll(req.Body)
+					if err != nil {
+						t.Fatalf("failed to read request body: %v", err)
+					}
+					if err := json.Unmarshal(bodyBytes, &captured); err != nil {
+						t.Fatalf("failed to unmarshal request body: %v", err)
+					}
+					return &http.Response{
+						StatusCode: http.StatusCreated,
+						Body:       io.NopCloser(bytes.NewBufferString(`{"number": 99}`)),
+					}, nil
+				},
+			}
+
+			client := NewClient("test-token", mockClient)
+			resp, err := client.CreateIssue(context.Background(), "brotherlogic", "seraphine", "Alert", "Body", tc.labels, tc.assignees)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if resp.Number != 99 {
+				t.Errorf("expected issue number 99, got %d", resp.Number)
+			}
+
+			rawLabels, hasLabels := captured["labels"]
+			if hasLabels != tc.expectLabels {
+				t.Errorf("labels key presence = %v, want %v (payload: %v)", hasLabels, tc.expectLabels, captured)
+			}
+			if tc.expectLabels {
+				got, ok := rawLabels.([]any)
+				if !ok || len(got) != len(tc.wantLabels) || got[0] != tc.wantLabels[0] {
+					t.Errorf("labels = %v, want %v", rawLabels, tc.wantLabels)
+				}
+			}
+
+			rawAssignees, hasAssignees := captured["assignees"]
+			if hasAssignees != tc.expectAssignee {
+				t.Errorf("assignees key presence = %v, want %v (payload: %v)", hasAssignees, tc.expectAssignee, captured)
+			}
+			if tc.expectAssignee {
+				got, ok := rawAssignees.([]any)
+				if !ok || len(got) != len(tc.wantAssignees) || got[0] != tc.wantAssignees[0] {
+					t.Errorf("assignees = %v, want %v", rawAssignees, tc.wantAssignees)
+				}
+			}
+		})
+	}
+}
+
+func TestAPIError_EndpointsAndHelpers(t *testing.T) {
+	t.Run("AcceptRepositoryInvitation 404 and 422", func(t *testing.T) {
+		for _, tc := range []struct {
+			code int
+			body string
+		}{
+			{http.StatusNotFound, "Not Found"},
+			{http.StatusUnprocessableEntity, "Validation Failed"},
+		} {
+			mockClient := &mockHTTPClient{
+				doFunc: func(req *http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: tc.code,
+						Header:     http.Header{},
+						Body:       io.NopCloser(bytes.NewBufferString(tc.body)),
+					}, nil
+				},
+			}
+			client := NewClient("test-token", mockClient)
+			err := client.AcceptRepositoryInvitation(context.Background(), 555)
+			if err == nil {
+				t.Fatalf("expected error for status %d, got nil", tc.code)
+			}
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("expected *APIError, got %T: %v", err, err)
+			}
+			if apiErr.StatusCode != tc.code {
+				t.Errorf("StatusCode = %d, want %d", apiErr.StatusCode, tc.code)
+			}
+			if apiErr.Operation == "" {
+				t.Errorf("expected non-empty Operation")
+			}
+			if apiErr.Body != tc.body {
+				t.Errorf("Body = %q, want %q", apiErr.Body, tc.body)
+			}
+			if !strings.Contains(apiErr.Error(), fmt.Sprintf("%d", tc.code)) || !strings.Contains(apiErr.Error(), tc.body) {
+				t.Errorf("Error() = %q, expected it to contain status %d and body %q", apiErr.Error(), tc.code, tc.body)
+			}
+			if !IsStatusCode(err, tc.code) {
+				t.Errorf("expected IsStatusCode(err, %d) to be true", tc.code)
+			}
+			if !IsStatusCode(err, http.StatusNotFound, http.StatusUnprocessableEntity) {
+				t.Errorf("expected IsStatusCode(err, 404, 422) to be true")
+			}
+			if IsStatusCode(err, http.StatusInternalServerError) {
+				t.Errorf("expected IsStatusCode(err, 500) to be false")
+			}
+			if IsRateLimitError(err) {
+				t.Errorf("expected IsRateLimitError to be false for status %d", tc.code)
+			}
+		}
+	})
+
+	t.Run("ListRepositoryInvitations 500", func(t *testing.T) {
+		mockClient := &mockHTTPClient{
+			doFunc: func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusInternalServerError,
+					Header:     http.Header{},
+					Body:       io.NopCloser(bytes.NewBufferString("server boom")),
+				}, nil
+			},
+		}
+		client := NewClient("test-token", mockClient)
+		_, err := client.ListRepositoryInvitations(context.Background())
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) {
+			t.Fatalf("expected *APIError, got %T: %v", err, err)
+		}
+		if !IsStatusCode(err, http.StatusInternalServerError) {
+			t.Errorf("expected IsStatusCode(err, 500) to be true")
+		}
+		if IsRateLimitError(err) {
+			t.Errorf("expected IsRateLimitError to be false")
+		}
+	})
+
+	t.Run("CreateIssue 500", func(t *testing.T) {
+		mockClient := &mockHTTPClient{
+			doFunc: func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusInternalServerError,
+					Header:     http.Header{},
+					Body:       io.NopCloser(bytes.NewBufferString("server boom")),
+				}, nil
+			},
+		}
+		client := NewClient("test-token", mockClient)
+		_, err := client.CreateIssue(context.Background(), "owner", "repo", "t", "b", nil, nil)
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) {
+			t.Fatalf("expected *APIError, got %T: %v", err, err)
+		}
+		if !IsStatusCode(err, http.StatusInternalServerError) {
+			t.Errorf("expected IsStatusCode(err, 500) to be true")
+		}
+		if IsRateLimitError(err) {
+			t.Errorf("expected IsRateLimitError to be false")
+		}
+	})
+
+	t.Run("ListRepositoryInvitations 429 rate limit", func(t *testing.T) {
+		mockClient := &mockHTTPClient{
+			doFunc: func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusTooManyRequests,
+					Header:     http.Header{},
+					Body:       io.NopCloser(bytes.NewBufferString("too many requests")),
+				}, nil
+			},
+		}
+		client := NewClient("test-token", mockClient)
+		_, err := client.ListRepositoryInvitations(context.Background())
+		if !IsStatusCode(err, http.StatusTooManyRequests) {
+			t.Errorf("expected IsStatusCode(err, 429) to be true")
+		}
+		if !IsRateLimitError(err) {
+			t.Errorf("expected IsRateLimitError to be true for 429")
+		}
+		wrapped := fmt.Errorf("wrapped: %w", err)
+		if !IsStatusCode(wrapped, http.StatusTooManyRequests) || !IsRateLimitError(wrapped) {
+			t.Errorf("expected helpers to match wrapped *APIError")
+		}
+	})
+
+	t.Run("AcceptRepositoryInvitation 403 with X-RateLimit-Remaining 0", func(t *testing.T) {
+		hdr := http.Header{}
+		hdr.Set("X-RateLimit-Remaining", "0")
+		mockClient := &mockHTTPClient{
+			doFunc: func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Header:     hdr,
+					Body:       io.NopCloser(bytes.NewBufferString("forbidden")),
+				}, nil
+			},
+		}
+		client := NewClient("test-token", mockClient)
+		err := client.AcceptRepositoryInvitation(context.Background(), 777)
+		if !IsStatusCode(err, http.StatusForbidden) {
+			t.Errorf("expected IsStatusCode(err, 403) to be true")
+		}
+		if !IsRateLimitError(err) {
+			t.Errorf("expected IsRateLimitError to be true for 403 with X-RateLimit-Remaining: 0")
+		}
+	})
+
+	t.Run("CreateIssue 403 with rate limit body", func(t *testing.T) {
+		mockClient := &mockHTTPClient{
+			doFunc: func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Header:     http.Header{},
+					Body:       io.NopCloser(bytes.NewBufferString(`{"message":"API Rate Limit Exceeded for user"}`)),
+				}, nil
+			},
+		}
+		client := NewClient("test-token", mockClient)
+		_, err := client.CreateIssue(context.Background(), "owner", "repo", "t", "b", nil, nil)
+		if !IsStatusCode(err, http.StatusForbidden) {
+			t.Errorf("expected IsStatusCode(err, 403) to be true")
+		}
+		if !IsRateLimitError(err) {
+			t.Errorf("expected IsRateLimitError to be true for 403 mentioning rate limit")
+		}
+	})
+
+	t.Run("CreateIssue 403 non-rate-limit", func(t *testing.T) {
+		hdr := http.Header{}
+		hdr.Set("X-RateLimit-Remaining", "4999")
+		mockClient := &mockHTTPClient{
+			doFunc: func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Header:     hdr,
+					Body:       io.NopCloser(bytes.NewBufferString("Resource not accessible by integration")),
+				}, nil
+			},
+		}
+		client := NewClient("test-token", mockClient)
+		_, err := client.CreateIssue(context.Background(), "owner", "repo", "t", "b", nil, nil)
+		if !IsStatusCode(err, http.StatusForbidden) {
+			t.Errorf("expected IsStatusCode(err, 403) to be true")
+		}
+		if IsRateLimitError(err) {
+			t.Errorf("expected IsRateLimitError to be false for regular 403")
+		}
+	})
+
+	t.Run("non-API and nil errors", func(t *testing.T) {
+		plainErr := errors.New("boom")
+		if IsStatusCode(plainErr, http.StatusInternalServerError) {
+			t.Errorf("expected IsStatusCode to be false for non-API error")
+		}
+		if IsRateLimitError(plainErr) {
+			t.Errorf("expected IsRateLimitError to be false for non-API error")
+		}
+		if IsStatusCode(nil, http.StatusOK) {
+			t.Errorf("expected IsStatusCode to be false for nil error")
+		}
+		if IsRateLimitError(nil) {
+			t.Errorf("expected IsRateLimitError to be false for nil error")
+		}
+	})
 }
 
 func TestIsCollaborator_True(t *testing.T) {
