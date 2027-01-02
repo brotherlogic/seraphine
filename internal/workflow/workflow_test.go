@@ -227,3 +227,64 @@ func TestSeraphineAdventOfCodeAgenticSolveWorkflow(t *testing.T) {
 		t.Errorf("%s does not reference seraphine-adventofcode-agentic-solve.md", issuesPath)
 	}
 }
+
+func TestSeraphineNeedsImplementationPlanWorkflow(t *testing.T) {
+	workflowPath := filepath.Join("..", "..", ".agent", "workflows", "seraphine-needs-implementation-plan.md")
+	data, err := os.ReadFile(workflowPath)
+	if err != nil {
+		t.Fatalf("failed to read %s: %v", workflowPath, err)
+	}
+	content := string(data)
+
+	forbiddenMarkers := []string{
+		"Interactive Grilling Session",
+		"/grill-me",
+		"asking exactly one highly targeted question at a time",
+		"Before asking any grilling questions",
+	}
+	for _, marker := range forbiddenMarkers {
+		if strings.Contains(content, marker) {
+			t.Errorf("%s must not contain interactive grilling marker %q", workflowPath, marker)
+		}
+	}
+
+	requiredMarkers := []string{
+		"Read Context & Parent PRD",
+		"Perform Pre-Flight Codebase Analysis",
+		"Autonomous Technical Design Evaluation",
+		"Do **not** initiate an interactive grilling session",
+		"Data Persistence & Schema",
+		"API Boundaries & gRPC Contracts",
+		"Backend Logic & Concurrency",
+		"Frontend Architecture",
+		"Security & Auth",
+		"Error Handling & Fault Tolerance",
+		"Technical Implementation Plan Formulation",
+		"Key Design Decisions & Rationale",
+		"Option A",
+		"Proposed Architecture / System Design",
+		"Schema & Protocol Buffer Changes",
+		"Backend (Go) Implementation Details",
+		"Frontend (React) Implementation Details",
+		"Testing Strategy",
+		"Post Plan, Create Breakdown Sub-Issue & Remove Label",
+		"[Breakdown]",
+		"seraphine-break-down-issue",
+		"brotherlogic-automation",
+		"Remove the `seraphine-needs-implementation-plan` label",
+	}
+	for _, marker := range requiredMarkers {
+		if !strings.Contains(content, marker) {
+			t.Errorf("%s does not contain required marker %q", workflowPath, marker)
+		}
+	}
+
+	symlinkPath := filepath.Join("..", "..", ".agent", "workflows", "seraphine-needs-implementation-plan")
+	target, err := os.Readlink(symlinkPath)
+	if err != nil {
+		t.Fatalf("failed to read symlink %s: %v", symlinkPath, err)
+	}
+	if target != "seraphine-needs-implementation-plan.md" {
+		t.Errorf("symlink %s target = %q; want %q", symlinkPath, target, "seraphine-needs-implementation-plan.md")
+	}
+}
